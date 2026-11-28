@@ -367,6 +367,9 @@ jobs:
                 /tmp/immortalwrt-luci/applications/* package/custom/
           rm -rf /tmp/immortalwrt-luci
 
+          find package/custom -maxdepth 2 -name Makefile \
+            -exec sed -i 's|include ../../luci.mk|include $(TOPDIR)/feeds/luci/luci.mk|g' {} +
+
           # Update & install all feeds (scans package/custom automatically)
           rm -rf feeds/* package/feeds/* tmp/* package/fantastic_packages/feeds
           ./scripts/feeds update -a
