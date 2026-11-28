@@ -36,7 +36,7 @@ jobs:
     timeout-minutes: 360
     continue-on-error: ${{ matrix.experimental }}
     env:
-      CCACHE_MAXSIZE: 2G
+      CCACHE_MAXSIZE: 3G
     strategy:
       fail-fast: false
       matrix:
@@ -161,7 +161,7 @@ jobs:
       - name: Restore compiler cache (ccache)
         uses: actions/cache/restore@v5
         with:
-          path: .ccache
+          path: staging_dir/host/ccache
           key: ccache-${{ matrix.device }}-${{ matrix.variant }}-${{ github.sha }}
           restore-keys: |
             ccache-${{ matrix.device }}-${{ matrix.variant }}-
@@ -398,6 +398,7 @@ jobs:
 
           cp ${{ matrix.seed }} .config
           # ccache is enabled for CI only, so local builds of the seed are unaffected
+          echo 'CONFIG_DEVEL=y' >> .config
           echo 'CONFIG_CCACHE=y' >> .config
           make defconfig
 
@@ -771,7 +772,7 @@ jobs:
         if: always()
         uses: actions/cache/save@v5
         with:
-          path: .ccache
+          path: staging_dir/host/ccache
           key: ccache-${{ matrix.device }}-${{ matrix.variant }}-${{ github.sha }}
 
       - name: Collect images
