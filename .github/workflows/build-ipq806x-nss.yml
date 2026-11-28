@@ -367,7 +367,7 @@ jobs:
                 /tmp/immortalwrt-luci/applications/* package/custom/
           rm -rf /tmp/immortalwrt-luci
 
-          find package/custom -maxdepth 2 -name Makefile \
+          find package/custom -maxdepth 4 -name Makefile \
             -exec sed -i 's|include ../../luci.mk|include $(TOPDIR)/feeds/luci/luci.mk|g' {} +
 
           # Update & install all feeds (scans package/custom automatically)
@@ -396,12 +396,14 @@ jobs:
             git diff target/linux/ipq806x/config-6.18
           fi
 
-          grep -E "Package: (luci-app-autoreboot|luci-theme-argon|luci-compat|luci-lua-runtime)" tmp/.packageinfo -A 8 || true
-
           cp ${{ matrix.seed }} .config
           # ccache is enabled for CI only, so local builds of the seed are unaffected
           echo 'CONFIG_CCACHE=y' >> .config
           make defconfig
+
+          # change menuconfig colors
+          echo 'export MENUCONFIG_COLOR=mono' >> ~/.bashrc
+          source ~/.bashrc
 
       - name: Setup upterm session
         if: ${{ github.event.inputs.ssh == 'true' }}
