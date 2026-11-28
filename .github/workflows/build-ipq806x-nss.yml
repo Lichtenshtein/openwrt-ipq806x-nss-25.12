@@ -200,7 +200,6 @@ jobs:
             package/firmware/armbian-firmware/ \
             package/firmware/brcmfmac4366c0-firmware-k3/ \
             package/firmware/photonicat-firmware/ \
-            package/firmware/wireless-regdb/ \
             package/kernel/aic8800/ \
             package/kernel/mwlwifi/ \
             package/kernel/photonicat-pm/ \
@@ -225,6 +224,9 @@ jobs:
                 /tmp/immortal-src/package/utils/* package/custom/
           rm -rf /tmp/immortal-src
 
+          # Prevent cpufreq from colliding with base-files' /etc/init.d/cpufreq
+          sed -i '/etc\/init\.d/d; /cpufreq\.init/d' package/custom/cpufreq/Makefile
+
           # Sparse-checkout from x-wrt/x-wrt
           git clone --depth 1 --filter=blob:none --no-checkout https://github.com/x-wrt/x-wrt.git /tmp/x-wrt-src
 
@@ -247,14 +249,12 @@ jobs:
             package/independent/xs2184-2210/ \
             package/kernel/nat46/ \
             package/kernel/ntfs3/ \
-            package/network/utils/iproute2/ \
             package/utils/ucode/
           git -C /tmp/x-wrt-src checkout
 
           cp -r /tmp/x-wrt-src/package/firmware/* \
                 /tmp/x-wrt-src/package/independent/* \
                 /tmp/x-wrt-src/package/kernel/* \
-                /tmp/x-wrt-src/package/network/utils/* \
                 /tmp/x-wrt-src/package/utils/* package/custom/
           rm -rf /tmp/x-wrt-src
 
