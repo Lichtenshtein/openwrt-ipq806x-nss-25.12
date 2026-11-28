@@ -161,7 +161,7 @@ jobs:
       - name: Restore compiler cache (ccache)
         uses: actions/cache/restore@v5
         with:
-          path: staging_dir/host/ccache
+          path: .ccache
           key: ccache-${{ matrix.device }}-${{ matrix.variant }}-${{ github.sha }}
           restore-keys: |
             ccache-${{ matrix.device }}-${{ matrix.variant }}-
@@ -767,12 +767,13 @@ jobs:
             pgrep -x ccache >/dev/null || break
             sleep 2
           done
+          CCACHE_DIR=.ccache staging_dir/host/bin/ccache -s || true
 
       - name: Save compiler cache (ccache)
         if: always()
         uses: actions/cache/save@v5
         with:
-          path: staging_dir/host/ccache
+          path: .ccache
           key: ccache-${{ matrix.device }}-${{ matrix.variant }}-${{ github.sha }}
 
       - name: Collect images
