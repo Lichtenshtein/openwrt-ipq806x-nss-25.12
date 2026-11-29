@@ -166,37 +166,18 @@ jobs:
           restore-keys: |
             ccache-${{ matrix.device }}-${{ matrix.variant }}-
 
-      - name: Update feeds
+      - name: Update and deduplicate feeds
         run: |
-          # Clone fantastic_packages first so src-link in feeds.conf.default finds it
-          git clone --depth 1 --branch master --single-branch --no-tags --recurse-submodules \
-            https://github.com/fantastic-packages/packages.git package/fantastic_packages
+          # Update official feeds so we can index existing packages & versions
+
+          rm -rf feeds/* package/feeds/* tmp/*
+          ./scripts/feeds update -a
+
+          # Dirs
+          mkdir -p /tmp/ext_repos package/custom
 
           # Selectively pull only the necessary packages
           # For multiple packages, separate by spaces: `git sparse-checkout set net/hysteria net/another_package`
-
-          # Remove core packages being replaced
-          rm -rf package/system/urngd \
-                 multimedia/gst1-libav \
-                 package/utils/ucode \
-                 package/kernel/nat46 \
-                 package/kernel/r8152 \
-                 package/kernel/ntfs3
-
-          mkdir -p package/custom
-
-          # Sparse-checkout from Openwrt-Passwall/openwrt-passwall2
-          git clone --depth 1 --filter=blob:none --no-checkout https://github.com/Openwrt-Passwall/openwrt-passwall2.git /tmp/openwrt-passwall2
-
-          git -C /tmp/openwrt-passwall2 sparse-checkout init --no-cone
-
-          git -C /tmp/openwrt-passwall2 sparse-checkout set \
-            luci-app-passwall2/
-          git -C /tmp/openwrt-passwall2 checkout
-
-          cp -r /tmp/openwrt-passwall2/luci-app-passwall2 package/custom/
-
-          rm -rf /tmp/openwrt-passwall2
 
           # Sparse-checkout from immortalwrt/immortalwrt
           git clone --depth 1 --filter=blob:none --no-checkout https://github.com/immortalwrt/immortalwrt.git /tmp/immortal-src
@@ -208,7 +189,6 @@ jobs:
             package/emortal/automount/ \
             package/emortal/autosamba/ \
             package/emortal/cpufreq/ \
-            package/emortal/default-settings/ \
             package/firmware/armbian-firmware/ \
             package/firmware/brcmfmac4366c0-firmware-k3/ \
             package/firmware/photonicat-firmware/ \
@@ -233,11 +213,8 @@ jobs:
                 /tmp/immortal-src/package/kernel/* \
                 /tmp/immortal-src/package/network/services/* \
                 /tmp/immortal-src/package/system/* \
-                /tmp/immortal-src/package/utils/* package/custom/
+                /tmp/immortal-src/package/utils/* /tmp/ext_repos/immortalwrt_src/package/
           rm -rf /tmp/immortal-src
-
-          # Prevent cpufreq from colliding with base-files' /etc/init.d/cpufreq
-          sed -i '/etc\/init\.d/d; /cpufreq\.init/d' package/custom/cpufreq/Makefile
 
           # Sparse-checkout from x-wrt/x-wrt
           git clone --depth 1 --filter=blob:none --no-checkout https://github.com/x-wrt/x-wrt.git /tmp/x-wrt-src
@@ -267,131 +244,225 @@ jobs:
           cp -r /tmp/x-wrt-src/package/firmware/* \
                 /tmp/x-wrt-src/package/independent/* \
                 /tmp/x-wrt-src/package/kernel/* \
-                /tmp/x-wrt-src/package/utils/* package/custom/
+                /tmp/x-wrt-src/package/utils/* /tmp/ext_repos/xwrt_src/package/
           rm -rf /tmp/x-wrt-src
 
-          # Sparse-checkout from x-wrt/packages
-          git clone --depth 1 --filter=blob:none --no-checkout https://github.com/x-wrt/packages.git /tmp/x-wrt-packages
+          # Sparse-checkout from coolsnowwolf/lede
+          git clone --depth 1 --filter=blob:none --no-checkout https://github.com/coolsnowwolf/lede.git /tmp/lede-src
 
-          git -C /tmp/x-wrt-packages sparse-checkout init --no-cone
+          git -C /tmp/lede-src sparse-checkout init --no-cone
 
-          git -C /tmp/x-wrt-packages sparse-checkout set \
-            kernel/macremapper/ \
-            lang/node-javascript-obfuscator/ \
-            lang/node-yarn/ \
-            libs/libcups/ \
-            libs/libdcwproto/ \
-            libs/libdcwsocket/ \
-            libs/pcre/ \
-            multimedia/gst1-libav/ \
-            multimedia/onvif-simple-server/ \
-            net/cgi-io/ \
-            net/dcstad/ \
-            net/dcwapd/ \
-            net/gnunet/ \
-            net/mrmctl/ \
-            net/redsocks/ \
-            net/xl2tpd/ \
-            utils/tini/
-          git -C /tmp/x-wrt-packages checkout
+          git -C /tmp/lede-src sparse-checkout set \
+            package/kernel/ksmbd \
+            package/lean/fogvdn/ \
+            package/lean/luci-app-fogvdn/ \
+            package/lean/srelay/ \
+            package/lean/vsftpd-alt/ \
+            package/network/services/e2guardian/ \
+            package/utils/dpdk/ \
+            package/system/rdloader/
+          git -C /tmp/lede-src checkout
 
-          cp -r /tmp/x-wrt-packages/kernel/* \
-                /tmp/x-wrt-packages/lang/* \
-                /tmp/x-wrt-packages/libs/* \
-                /tmp/x-wrt-packages/multimedia/* \
-                /tmp/x-wrt-packages/net/* \
-                /tmp/x-wrt-packages/utils/* package/custom/
-          rm -rf /tmp/x-wrt-packages
+          cp -r /tmp/lede-src/package/kernel/* \
+                /tmp/lede-src/package/lean/* \
+                /tmp/lede-src/package/network/services/* \
+                /tmp/lede-src/package/system/* \
+                /tmp/lede-src/package/utils/* /tmp/ext_repos/lede_src/package/
+          rm -rf /tmp/lede-src
 
-          # Sparse-checkout from immortalwrt/luci
-          git clone --depth 1 --filter=blob:none --no-checkout https://github.com/immortalwrt/luci.git /tmp/immortalwrt-luci
+          # Clone fantastic-packages repo
+          git clone --depth 1 --branch master --single-branch --no-tags --recurse-submodules \
+            https://github.com/fantastic-packages/packages.git /tmp/ext_repos/fantastic_packages
+          rm -rf /tmp/ext_repos/fantastic_packages/feeds
 
-          git -C /tmp/immortalwrt-luci sparse-checkout init --no-cone
+          # Checkout luci-app-tcpdump
+          git clone --depth 1 https://github.com/MacManas/luci-app-tcpdump.git /tmp/ext_repos/tcpdump/luci-app-tcpdump2
+          # Rename the package inside the Makefile so OpenWrt treats it as a distinct package
+          sed -i -e 's/luci-app-tcpdump/luci-app-tcpdump2/g' -e 's/TITLE:=TCP traffic capture interface/TITLE:=TCP traffic capture interface (v2)/' /tmp/ext_repos/tcpdump/luci-app-tcpdump2/Makefile
 
-          git -C /tmp/immortalwrt-luci sparse-checkout set \
-            themes/luci-theme-argon/ \
-            protocols/luci-proto-minieap/ \
-            protocols/luci-proto-quectel/ \
-            modules/luci-mod-dashboard/ \
-            applications/luci-app-3cat/ \
-            applications/luci-app-3ginfo-lite/ \
-            applications/luci-app-airplay2/ \
-            applications/luci-app-amule/ \
-            applications/luci-app-appfilter/ \
-            applications/luci-app-argon-config/ \
-            applications/luci-app-arpbind/ \
-            applications/luci-app-autoreboot/ \
-            applications/luci-app-bitsrunlogin-go/ \
-            applications/luci-app-cd8021x/ \
-            applications/luci-app-cifs-mount/ \
-            applications/luci-app-cpufreq/ \
-            applications/luci-app-cpulimit/ \
-            applications/luci-app-dae/ \
-            applications/luci-app-daed/ \
-            applications/luci-app-ddns-go/ \
-            applications/luci-app-diskman/ \
-            applications/luci-app-dufs/ \
-            applications/luci-app-eqos/ \
-            applications/luci-app-fancontrol/ \
-            applications/luci-app-filebrowser-go/ \
-            applications/luci-app-gost/ \
-            applications/luci-app-homeproxy/ \
-            applications/luci-app-ipsec-vpnd/ \
-            applications/luci-app-k3screenctrl/ \
-            applications/luci-app-microsocks/ \
-            applications/luci-app-modemband/ \
-            applications/luci-app-msd_lite/ \
-            applications/luci-app-music-remote-center/ \
-            applications/luci-app-n2n/ \
-            applications/luci-app-netdata/ \
-            applications/luci-app-nfs/ \
-            applications/luci-app-ngrokc/ \
-            applications/luci-app-njitclient/ \
-            applications/luci-app-nps/ \
-            applications/luci-app-oled/ \
-            applications/luci-app-openvpn-server/ \
-            applications/luci-app-oscam/ \
-            applications/luci-app-pppoe-relay/ \
-            applications/luci-app-pppoe-server/ \
-            applications/luci-app-ps3netsrv/ \
-            applications/luci-app-qbittorrent/ \
-            applications/luci-app-ramfree/ \
-            applications/luci-app-rclone/ \
-            applications/luci-app-rtp2httpd/ \
-            applications/luci-app-scutclient/ \
-            applications/luci-app-sms-tool-js/ \
-            applications/luci-app-softethervpn/ \
-            applications/luci-app-spotifyd/ \
-            applications/luci-app-syncdial/ \
-            applications/luci-app-syncthing/ \
-            applications/luci-app-sysuh3c/ \
-            applications/luci-app-timewol/ \
-            applications/luci-app-ua2f/ \
-            applications/luci-app-unblockneteasemusic/ \
-            applications/luci-app-usb-printer/ \
-            applications/luci-app-vlmcsd/ \
-            applications/luci-app-vsftpd/ \
-            applications/luci-app-wechatpush/ \
-            applications/luci-app-xlnetacc/ \
-            applications/luci-app-zerotier/
-          git -C /tmp/immortalwrt-luci checkout
+          # Shallow-clone all external repos into /tmp/ext_repos
+          git clone --depth 1 https://github.com/immortalwrt/luci.git /tmp/ext_repos/immortalwrt_luci
+          git clone --depth 1 https://github.com/x-wrt/packages.git /tmp/ext_repos/xwrt_pkg
+          git clone --depth 1 https://github.com/kenzok8/jell.git /tmp/ext_repos/kenzo_jell
+          git clone --depth 1 https://github.com/kenzok8/small.git /tmp/ext_repos/kenzo_small
+          git clone --depth 1 https://github.com/kenzok8/openwrt-packages.git /tmp/ext_repos/kenzo_openwrt
+          git clone --depth 1 https://github.com/xuanranran/openwrt-packages.git /tmp/ext_repos/xuanranran
 
-          cp /tmp/immortalwrt-luci/modules/luci-mod-dashboard/htdocs/luci-static/resources/view/dashboard/include/20_lan.js feeds/luci/modules/luci-mod-dashboard/htdocs/luci-static/resources/view/dashboard/include/ || true
-          cp -r /tmp/immortalwrt-luci/themes/* \
-                /tmp/immortalwrt-luci/protocols/* \
-                /tmp/immortalwrt-luci/applications/* package/custom/
-          rm -rf /tmp/immortalwrt-luci
+          # Run Python script to automatically merge unique packages & newer versions
+          python3 - << 'EOF'
+          import csv, datetime, os, re, shutil, subprocess
 
-          find package/custom -maxdepth 4 -name Makefile \
+          # Core packages/subtrees that must NEVER be overwritten to protect NSS & base system
+          PROTECTED_PREFIXES = (
+              "base-files", "busybox", "dnsmasq", "dropbear", "firewall", "fstools",
+              "fwtool", "glibc", "hostapd", "iw", "libubox", "luci-base",
+              "luci-mod-network", "luci-mod-status", "luci-mod-system", "mac80211",
+              "mtd", "musl", "netifd", "nss-", "odhcp", "opkg", "apk", "procd",
+              "qca-", "rpcd", "swconfig", "toolchain", "ubox", "ubus", "uci",
+              "uclient", "ucode", "uhttpd", "urngd", "usign", "wpa-supplicant",
+              "golang", "rust", "python3", "perl", "node", "mbedtls", "openssl", "curl"
+          )
+
+          # Optional: Explicitly allow specific core overrides you tested (from your previous script)
+          FORCE_ALLOW = {"ucode", "urngd", "nat46", "r8152", "ntfs3", "gst1-libav"}
+
+          def get_pkg_version(makefile_path):
+              try:
+                  with open(makefile_path, "r", errors="ignore") as f:
+                      content = f.read()
+                  ver = re.search(r"^PKG_VERSION\s*:?=\s*([^\s#]+)", content, re.M)
+                  sdate = re.search(r"^PKG_SOURCE_DATE\s*:?=\s*([^\s#]+)", content, re.M)
+                  rel = re.search(r"^PKG_RELEASE\s*:?=\s*([^\s#]+)", content, re.M)
+
+                  v = ver.group(1) if ver else (sdate.group(1).replace("-", ".") if sdate else "0")
+                  r = rel.group(1) if rel else "0"
+                  # Skip dynamic git/macro versions that can't be reliably compared
+                  if "$" in v or "(" in v or "$" in r:
+                      return None
+                  return f"{v}-{r}"
+              except Exception:
+                  return None
+
+          def is_newer(ver_new, ver_old):
+              if not ver_new or not ver_old:
+                  return False
+              return subprocess.run(["dpkg", "--compare-versions", ver_new, "gt", ver_old]).returncode == 0
+
+          # Index baseline packages from official package/ and feeds/
+          baseline = {}
+          for base in ("package", "feeds"):
+              for root, dirs, files in os.walk(base):
+                  if "Makefile" in files:
+                      pkg = os.path.basename(root)
+                      if pkg not in baseline:
+                          baseline[pkg] = (root, get_pkg_version(os.path.join(root, "Makefile")))
+
+          # Pass 1: Find the highest version across all external repos (order = tie-breaker)
+          repos = [
+              "/tmp/ext_repos/immortalwrt_luci",
+              "/tmp/ext_repos/xwrt_pkg",
+              "/tmp/ext_repos/immortalwrt_src/package",
+              "/tmp/ext_repos/lede_src/package",
+              "/tmp/ext_repos/xwrt_src/package",
+              "/tmp/ext_repos/kenzo_jell",
+              "/tmp/ext_repos/kenzo_small",
+              "/tmp/ext_repos/kenzo_openwrt",
+              "/tmp/ext_repos/fantastic_packages",
+              "/tmp/ext_repos/xuanranran",
+              "/tmp/ext_repos/tcpdump",
+          ]
+
+          best_candidates = {}  # pkg -> (src_path, version, repo_name)
+
+          for repo in repos:
+              if not os.path.exists(repo):
+                  continue
+              repo_label = os.path.basename(repo.rstrip("/"))
+              if repo_label == "package":
+                  repo_label = os.path.basename(os.path.dirname(repo.rstrip("/")))
+
+              for root, dirs, files in os.walk(repo):
+                  # Prune hidden directories and target/toolchain trees
+                  dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("target", "toolchain", "tools", "scripts")]
+                  if "Makefile" not in files:
+                      continue
+
+                  pkg = os.path.basename(root)
+                  dirs.clear()  # Don't descend inside a package directory
+
+                  if pkg.startswith(".") or pkg in ("include", "docs", "contrib"):
+                      continue
+                  # Check protection rules
+                  if pkg not in FORCE_ALLOW and any(pkg == p or pkg.startswith(p) for p in PROTECTED_PREFIXES):
+                      continue
+
+                  cand_ver = get_pkg_version(os.path.join(root, "Makefile"))
+
+                  if pkg not in best_candidates:
+                      best_candidates[pkg] = (root, cand_ver, repo_label)
+                  else:
+                      _, best_ver, _ = best_candidates[pkg]
+                      if is_newer(cand_ver, best_ver):
+                          best_candidates[pkg] = (root, cand_ver, repo_label)
+
+          # Pass 2: Copy only the final winners into package/custom/
+          audit_rows = []
+          for pkg in sorted(best_candidates.keys()):
+              src_path, win_ver, repo_label = best_candidates[pkg]
+              dest = os.path.join("package/custom", pkg)
+          
+              if pkg not in baseline:
+                  shutil.copytree(src_path, dest, symlinks=True)
+                  audit_rows.append(("NEW", pkg, "-", win_ver or "unversioned", repo_label))
+              else:
+                  base_path, base_ver = baseline[pkg]
+                  if is_newer(win_ver, base_ver):
+                      if os.path.exists(base_path) and not base_path.startswith("package/kernel/linux"):
+                          shutil.rmtree(base_path, ignore_errors=True)
+                      shutil.copytree(src_path, dest, symlinks=True)
+                      audit_rows.append(("UPDATED", pkg, base_ver or "unversioned", win_ver or "unversioned", repo_label))
+          
+          # Write CSV report
+          with open("/tmp/package_audit.csv", "w", newline="") as f:
+              writer = csv.writer(f)
+              writer.writerow(["Action", "Package", "Old_Version", "New_Version", "Source_Repo"])
+              writer.writerows(audit_rows)
+          
+          # Write Markdown report
+          new_count = sum(1 for r in audit_rows if r[0] == "NEW")
+          upd_count = sum(1 for r in audit_rows if r[0] == "UPDATED")
+          
+          with open("/tmp/package_audit.md", "w") as f:
+              f.write(f"# Custom Package Merge Audit ({datetime.datetime.utcnow():%Y-%m-%d %H:%M UTC})\n\n")
+              f.write(f"- **New unique packages added:** {new_count}\n")
+              f.write(f"- **Existing packages upgraded:** {upd_count}\n\n")
+              f.write("| Action | Package | Old Version | New Version | Source Repo |\n")
+              f.write("| :--- | :--- | :--- | :--- | :--- |\n")
+              for action, pkg, old_v, new_v, repo in audit_rows:
+                  f.write(f"| `{action}` | **{pkg}** | `{old_v}` | `{new_v}` | `{repo}` |\n")
+          
+          print(f"Audit complete: {new_count} NEW, {upd_count} UPDATED.")
+          EOF
+
+          # Apply specific compatibility patches
+          if [ -f package/custom/cpufreq/Makefile ]; then
+            sed -i '/etc\/init\.d/d; /cpufreq\.init/d' package/custom/cpufreq/Makefile
+          fi
+
+          if [ -f /tmp/ext_repos/immortalwrt_luci/modules/luci-mod-dashboard/htdocs/luci-static/resources/view/dashboard/include/20_lan.js ]; then
+            mkdir -p feeds/luci/modules/luci-mod-dashboard/htdocs/luci-static/resources/view/dashboard/include/
+            cp /tmp/ext_repos/immortalwrt_luci/modules/luci-mod-dashboard/htdocs/luci-static/resources/view/dashboard/include/20_lan.js \
+               feeds/luci/modules/luci-mod-dashboard/htdocs/luci-static/resources/view/dashboard/include/
+          fi
+
+          find package/custom -maxdepth 5 -name Makefile \
             -exec sed -i 's|include ../../luci.mk|include $(TOPDIR)/feeds/luci/luci.mk|g' {} +
 
-          # Update & install all feeds (scans package/custom automatically)
-          rm -rf feeds/* package/feeds/* tmp/* package/fantastic_packages/feeds
-          ./scripts/feeds update -a
+          rm -rf /tmp/ext_repos
+
+          # Install feeds and apply NSS LuCI tweaks
           ./scripts/feeds install -a
-          ./scripts/feeds install -a -f -p passwall_packages
-          ./scripts/feeds install -a -f -p passwall_luci
+          ./scripts/feeds install -a -f -p qmodem
+          # ./scripts/feeds install -a -f -p passwall_packages
+          # ./scripts/feeds install -a -f -p passwall_luci
           unzip -o VHTNSS.zip
+
+      - name: Publish package audit to Job Summary
+        if: always() && hashFiles('/tmp/package_audit.md') != ''
+        run: |
+          # Posts the summary counts and upgraded packages directly onto the GitHub Actions run page
+          head -n 100 /tmp/package_audit.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload package audit logs
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: package-merge-audit
+          path: |
+            /tmp/package_audit.md
+            /tmp/package_audit.csv
+          if-no-files-found: warn
+          retention-days: 3
 
       - name: Configure
         run: |
