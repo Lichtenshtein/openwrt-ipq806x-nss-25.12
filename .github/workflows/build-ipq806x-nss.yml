@@ -174,7 +174,11 @@ jobs:
           ./scripts/feeds update -a
 
           # Dirs
-          mkdir -p /tmp/ext_repos package/custom
+          mkdir -p /tmp/ext_repos \
+                   /package/custom \
+                   /tmp/ext_repos/immortalwrt_src/package \
+                   /tmp/ext_repos/xwrt_src/package \
+                   /tmp/ext_repos/lede_src/package
 
           # Selectively pull only the necessary packages
           # For multiple packages, separate by spaces: `git sparse-checkout set net/hysteria net/another_package`
