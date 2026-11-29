@@ -180,11 +180,23 @@ jobs:
                  multimedia/gst1-libav \
                  package/utils/ucode \
                  package/kernel/nat46 \
-                 package/firmware/wireless-regdb \
                  package/kernel/r8152 \
                  package/kernel/ntfs3
 
           mkdir -p package/custom
+
+          # Sparse-checkout from Openwrt-Passwall/openwrt-passwall2
+          git clone --depth 1 --filter=blob:none --no-checkout https://github.com/Openwrt-Passwall/openwrt-passwall2.git /tmp/openwrt-passwall2
+
+          git -C /tmp/openwrt-passwall2 sparse-checkout init --no-cone
+
+          git -C /tmp/openwrt-passwall2 sparse-checkout set \
+            luci-app-passwall2/
+          git -C /tmp/openwrt-passwall2 checkout
+
+          cp -r /tmp/openwrt-passwall2/luci-app-passwall2 package/custom/
+
+          rm -rf /tmp/openwrt-passwall2
 
           # Sparse-checkout from immortalwrt/immortalwrt
           git clone --depth 1 --filter=blob:none --no-checkout https://github.com/immortalwrt/immortalwrt.git /tmp/immortal-src
@@ -299,6 +311,8 @@ jobs:
           git -C /tmp/immortalwrt-luci sparse-checkout set \
             themes/luci-theme-argon/ \
             protocols/luci-proto-minieap/ \
+            protocols/luci-proto-quectel/ \
+            modules/luci-mod-dashboard/ \
             applications/luci-app-3cat/ \
             applications/luci-app-3ginfo-lite/ \
             applications/luci-app-airplay2/ \
@@ -362,6 +376,7 @@ jobs:
             applications/luci-app-zerotier/
           git -C /tmp/immortalwrt-luci checkout
 
+          cp /tmp/immortalwrt-luci/modules/luci-mod-dashboard/htdocs/luci-static/resources/view/dashboard/include/20_lan.js feeds/luci/modules/luci-mod-dashboard/htdocs/luci-static/resources/view/dashboard/include/ || true
           cp -r /tmp/immortalwrt-luci/themes/* \
                 /tmp/immortalwrt-luci/protocols/* \
                 /tmp/immortalwrt-luci/applications/* package/custom/
