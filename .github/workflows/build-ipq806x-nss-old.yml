@@ -1,0 +1,853 @@
+name: Build ipq806x NSS images (old)
+
+on:
+  # push:
+    # branches:
+      # - 'ipq806x-nss-*'
+      # - 'dsa-main'
+    # tags:
+      # - 'v*'
+    # paths-ignore:
+      # - 'README.md'
+      # - 'README.openwrt.md'
+  workflow_dispatch:
+    inputs:
+      ssh:
+        description: 'Launch tmate (SSH) for make menuconfig'
+        type: boolean
+        default: false
+      freeSpace:
+        description: 'Free some Disk Space before Build'
+        type: boolean
+        default: false
+      uploadPackages:
+        description: 'Upload module packages (.ipk/.apk) as artifact'
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build ${{ matrix.device }} (${{ matrix.variant }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    continue-on-error: ${{ matrix.experimental }}
+    env:
+      CCACHE_MAXSIZE: 3G
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - device: askey_rt4230w-rev6
+            variant: std
+            seed: diff-rac2v1k-test
+            experimental: false
+
+    steps:
+      - name: Check Initial Disk Space
+        id: space_check
+        run: |
+          echo "=== Initial Disk Space ==="
+          df -h /
+
+          # Get the available space in megabytes
+          AVAILABLE_SPACE=$(df -m / | awk 'NR==2 {print $4}')
+          echo "available_space_mb=$AVAILABLE_SPACE" >> $GITHUB_OUTPUT
+
+          # If the space is less than 35840 MB (35 GB), raise the panic flag
+          if [ "$AVAILABLE_SPACE" -lt 35840 ]; then
+            echo "🚨 Low disk space detected! Forcing auto-clean."
+            echo "trigger_clean=true" >> $GITHUB_OUTPUT
+          else
+            echo "✅ Disk space is sufficient."
+            echo "trigger_clean=false" >> $GITHUB_OUTPUT
+          fi
+
+      ## This cleans ~24Gb
+      - name: Free Disk Space (Ubuntu)
+        if: ${{ github.event.inputs.freeSpace == 'true' || steps.space_check.outputs.trigger_clean == 'true' }}
+        uses: aausch/free-disk-space@fix/input-injection-and-mode-guard
+        with:
+          tool-cache: false
+          mandb:   true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true # clang or llvm-ar on host
+          docker-images: false
+          swap-storage: false
+          codeql-images: true # GitHub vulnerability scanner CodeQ
+
+      # This cleans ~400Mb
+      - name: Final Deep Clean and Space Check
+        if: ${{ github.event.inputs.freeSpace == 'true' || steps.space_check.outputs.trigger_clean == 'true' }}
+        run: |
+          sudo ionice -c 3 rm -rf /usr/share/dotnet &
+          sudo ionice -c 3 rm -rf /usr/local/lib/android &
+          sudo ionice -c 3 rm -rf /opt/ghc &
+          sudo ionice -c 3 rm -rf "/usr/local/share/boost" &
+          sudo ionice -c 3 rm -rf "$AGENT_TOOLSDIRECTORY" &
+          docker image prune -af &
+          wait
+          echo "--- FINAL DISK SPACE REPORT ---"
+          df -h /
+          echo "-------------------------------"
+
+      - name: Setup Swap Space
+        run: |
+          CURRENT_SPACE=$(df -m / | awk 'NR==2 {print $4}')
+          echo "Current space after potential clean: $CURRENT_SPACE MB"
+
+          # If space is critically low (less than 30 GB / 30720 MB)
+          if [ "$CURRENT_SPACE" -lt 30720 ]; then
+            echo "⚠️ Post-clean disk space is critically tight ($CURRENT_SPACE MB)."
+            sudo swapoff -a || true
+            sudo rm -f /swapfile
+            echo "=== Allocating safe 2GB Swap File to preserve disk cache ==="
+            sudo fallocate -l 2G /swapfile || sudo dd if=/dev/zero of=/swapfile bs=1M count=2048
+
+          # If space is moderately low (less than 55 GB / 56320 MB)
+          elif [ "$CURRENT_SPACE" -lt 56320 ]; then
+            echo "ℹ️ Moderate disk space available ($CURRENT_SPACE MB). 32GB Swap is dangerous."
+            sudo swapoff -a || true
+            sudo rm -f /swapfile
+            echo "=== Allocating balanced 6GB Swap File ==="
+            sudo fallocate -l 6G /swapfile || sudo dd if=/dev/zero of=/swapfile bs=1M count=6144
+
+          # If there is really a lot of space (more than 55 GB)
+          else
+            echo "✅ Abundant disk space available ($CURRENT_SPACE MB). Safe for maximum swap."
+            sudo swapoff -a || true
+            sudo rm -f /swapfile
+            echo "=== Allocating maximum 16GB Swap File ==="
+            sudo fallocate -l 16G /swapfile || sudo dd if=/dev/zero of=/swapfile bs=1M count=16384
+          fi
+
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+          swapon --show
+
+          echo "=== Remaining Disk Space after Swap Allocation ==="
+          df -h /
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang flex bison g++ gawk \
+            gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev \
+            python3-setuptools python3-dev rsync swig unzip zlib1g-dev file \
+            wget zstd
+
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      # actions/cache only saves when the whole job succeeds, so a failed build
+      # lost everything. Restore here, save below with "if: always()".
+      - name: Restore downloads cache
+        id: dl-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: dl
+          key: dl-${{ matrix.device }}-${{ hashFiles('feeds.conf.default', matrix.seed) }}
+          restore-keys: dl-${{ matrix.device }}-
+
+      # OpenWrt keeps the ccache in ./.ccache when CONFIG_CCACHE_DIR is empty.
+      - name: Restore compiler cache (ccache)
+        uses: actions/cache/restore@v5
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.device }}-${{ matrix.variant }}-${{ github.sha }}
+          restore-keys: |
+            ccache-${{ matrix.device }}-${{ matrix.variant }}-
+
+      - name: Update feeds
+        run: |
+          # Clone fantastic_packages first so src-link in feeds.conf.default finds it
+          git clone --depth 1 --branch master --single-branch --no-tags --recurse-submodules \
+            https://github.com/fantastic-packages/packages.git package/fantastic_packages
+
+          # Selectively pull only the necessary packages
+          # For multiple packages, separate by spaces: `git sparse-checkout set net/hysteria net/another_package`
+
+          # Remove core packages being replaced
+          rm -rf package/system/urngd \
+                 multimedia/gst1-libav \
+                 package/utils/ucode \
+                 package/kernel/nat46 \
+                 package/kernel/r8152 \
+                 package/kernel/ntfs3
+
+          mkdir -p package/custom
+
+          # Sparse-checkout from Openwrt-Passwall/openwrt-passwall2
+          git clone --depth 1 --filter=blob:none --no-checkout https://github.com/Openwrt-Passwall/openwrt-passwall2.git /tmp/openwrt-passwall2
+
+          git -C /tmp/openwrt-passwall2 sparse-checkout init --no-cone
+
+          git -C /tmp/openwrt-passwall2 sparse-checkout set \
+            luci-app-passwall2/
+          git -C /tmp/openwrt-passwall2 checkout
+
+          cp -r /tmp/openwrt-passwall2/luci-app-passwall2 package/custom/
+
+          rm -rf /tmp/openwrt-passwall2
+
+          # Sparse-checkout from immortalwrt/immortalwrt
+          git clone --depth 1 --filter=blob:none --no-checkout https://github.com/immortalwrt/immortalwrt.git /tmp/immortal-src
+
+          git -C /tmp/immortal-src sparse-checkout init --no-cone
+
+          git -C /tmp/immortal-src sparse-checkout set \
+            package/emortal/autocore/ \
+            package/emortal/automount/ \
+            package/emortal/autosamba/ \
+            package/emortal/cpufreq/ \
+            package/emortal/default-settings/ \
+            package/firmware/armbian-firmware/ \
+            package/firmware/brcmfmac4366c0-firmware-k3/ \
+            package/firmware/photonicat-firmware/ \
+            package/kernel/aic8800/ \
+            package/kernel/mwlwifi/ \
+            package/kernel/photonicat-pm/ \
+            package/kernel/qca-ssdk/ \
+            package/kernel/r8152/ \
+            package/kernel/rtl837x-dsa/ \
+            package/kernel/rtl8188eu/ \
+            package/kernel/rtl8189es/ \
+            package/kernel/uwe5622/ \
+            package/network/services/shellsync/ \
+            package/system/urngd/ \
+            package/utils/px5g-openssl/ \
+            package/utils/mhz/ \
+            package/utils/pcat-manager/
+          git -C /tmp/immortal-src checkout
+
+          cp -r /tmp/immortal-src/package/emortal/* \
+                /tmp/immortal-src/package/firmware/* \
+                /tmp/immortal-src/package/kernel/* \
+                /tmp/immortal-src/package/network/services/* \
+                /tmp/immortal-src/package/system/* \
+                /tmp/immortal-src/package/utils/* package/custom/
+          rm -rf /tmp/immortal-src
+
+          # Prevent cpufreq from colliding with base-files' /etc/init.d/cpufreq
+          sed -i '/etc\/init\.d/d; /cpufreq\.init/d' package/custom/cpufreq/Makefile
+
+          # Sparse-checkout from x-wrt/x-wrt
+          git clone --depth 1 --filter=blob:none --no-checkout https://github.com/x-wrt/x-wrt.git /tmp/x-wrt-src
+
+          git -C /tmp/x-wrt-src sparse-checkout init --no-cone
+
+          git -C /tmp/x-wrt-src sparse-checkout set \
+            package/firmware/znxt-zn515-mt7916-eeprom \
+            package/independent/base-settings-xwrt-t-cpe1200k-v01/ \
+            package/independent/base-settings-xwrt-t-cpe1201k-v01/ \
+            package/independent/base-settings-xwrt-x-sdwan-1200/ \
+            package/independent/k3-custom-firmware/ \
+            package/independent/lte-modem-p2w-r619ac/ \
+            package/independent/lte-modem-xwrt-5g-cpe1801k/ \
+            package/independent/lte-modem-xwrt-csac/ \
+            package/independent/lte-modem-xwrt-fm10-ax-nand/ \
+            package/independent/poe-controller/ \
+            package/independent/pon-drivers/ \
+            package/independent/pon-userspace/ \
+            package/independent/xs2184/ \
+            package/independent/xs2184-2210/ \
+            package/kernel/nat46/ \
+            package/kernel/ntfs3/ \
+            package/utils/ucode/
+          git -C /tmp/x-wrt-src checkout
+
+          cp -r /tmp/x-wrt-src/package/firmware/* \
+                /tmp/x-wrt-src/package/independent/* \
+                /tmp/x-wrt-src/package/kernel/* \
+                /tmp/x-wrt-src/package/utils/* package/custom/
+          rm -rf /tmp/x-wrt-src
+
+          # Sparse-checkout from x-wrt/packages
+          git clone --depth 1 --filter=blob:none --no-checkout https://github.com/x-wrt/packages.git /tmp/x-wrt-packages
+
+          git -C /tmp/x-wrt-packages sparse-checkout init --no-cone
+
+          git -C /tmp/x-wrt-packages sparse-checkout set \
+            kernel/macremapper/ \
+            lang/node-javascript-obfuscator/ \
+            lang/node-yarn/ \
+            libs/libcups/ \
+            libs/libdcwproto/ \
+            libs/libdcwsocket/ \
+            libs/pcre/ \
+            multimedia/gst1-libav/ \
+            multimedia/onvif-simple-server/ \
+            net/cgi-io/ \
+            net/dcstad/ \
+            net/dcwapd/ \
+            net/gnunet/ \
+            net/mrmctl/ \
+            net/redsocks/ \
+            net/xl2tpd/ \
+            utils/tini/
+          git -C /tmp/x-wrt-packages checkout
+
+          cp -r /tmp/x-wrt-packages/kernel/* \
+                /tmp/x-wrt-packages/lang/* \
+                /tmp/x-wrt-packages/libs/* \
+                /tmp/x-wrt-packages/multimedia/* \
+                /tmp/x-wrt-packages/net/* \
+                /tmp/x-wrt-packages/utils/* package/custom/
+          rm -rf /tmp/x-wrt-packages
+
+          # Sparse-checkout from immortalwrt/luci
+          git clone --depth 1 --filter=blob:none --no-checkout https://github.com/immortalwrt/luci.git /tmp/immortalwrt-luci
+
+          git -C /tmp/immortalwrt-luci sparse-checkout init --no-cone
+
+          git -C /tmp/immortalwrt-luci sparse-checkout set \
+            themes/luci-theme-argon/ \
+            protocols/luci-proto-minieap/ \
+            protocols/luci-proto-quectel/ \
+            modules/luci-mod-dashboard/ \
+            applications/luci-app-3cat/ \
+            applications/luci-app-3ginfo-lite/ \
+            applications/luci-app-airplay2/ \
+            applications/luci-app-amule/ \
+            applications/luci-app-appfilter/ \
+            applications/luci-app-argon-config/ \
+            applications/luci-app-arpbind/ \
+            applications/luci-app-autoreboot/ \
+            applications/luci-app-bitsrunlogin-go/ \
+            applications/luci-app-cd8021x/ \
+            applications/luci-app-cifs-mount/ \
+            applications/luci-app-cpufreq/ \
+            applications/luci-app-cpulimit/ \
+            applications/luci-app-dae/ \
+            applications/luci-app-daed/ \
+            applications/luci-app-ddns-go/ \
+            applications/luci-app-diskman/ \
+            applications/luci-app-dufs/ \
+            applications/luci-app-eqos/ \
+            applications/luci-app-fancontrol/ \
+            applications/luci-app-filebrowser-go/ \
+            applications/luci-app-gost/ \
+            applications/luci-app-homeproxy/ \
+            applications/luci-app-ipsec-vpnd/ \
+            applications/luci-app-k3screenctrl/ \
+            applications/luci-app-microsocks/ \
+            applications/luci-app-modemband/ \
+            applications/luci-app-msd_lite/ \
+            applications/luci-app-music-remote-center/ \
+            applications/luci-app-n2n/ \
+            applications/luci-app-netdata/ \
+            applications/luci-app-nfs/ \
+            applications/luci-app-ngrokc/ \
+            applications/luci-app-njitclient/ \
+            applications/luci-app-nps/ \
+            applications/luci-app-oled/ \
+            applications/luci-app-openvpn-server/ \
+            applications/luci-app-oscam/ \
+            applications/luci-app-pppoe-relay/ \
+            applications/luci-app-pppoe-server/ \
+            applications/luci-app-ps3netsrv/ \
+            applications/luci-app-qbittorrent/ \
+            applications/luci-app-ramfree/ \
+            applications/luci-app-rclone/ \
+            applications/luci-app-rtp2httpd/ \
+            applications/luci-app-scutclient/ \
+            applications/luci-app-sms-tool-js/ \
+            applications/luci-app-softethervpn/ \
+            applications/luci-app-spotifyd/ \
+            applications/luci-app-syncdial/ \
+            applications/luci-app-syncthing/ \
+            applications/luci-app-sysuh3c/ \
+            applications/luci-app-timewol/ \
+            applications/luci-app-ua2f/ \
+            applications/luci-app-unblockneteasemusic/ \
+            applications/luci-app-usb-printer/ \
+            applications/luci-app-vlmcsd/ \
+            applications/luci-app-vsftpd/ \
+            applications/luci-app-wechatpush/ \
+            applications/luci-app-xlnetacc/ \
+            applications/luci-app-zerotier/
+          git -C /tmp/immortalwrt-luci checkout
+
+          cp /tmp/immortalwrt-luci/modules/luci-mod-dashboard/htdocs/luci-static/resources/view/dashboard/include/20_lan.js feeds/luci/modules/luci-mod-dashboard/htdocs/luci-static/resources/view/dashboard/include/ || true
+          cp -r /tmp/immortalwrt-luci/themes/* \
+                /tmp/immortalwrt-luci/protocols/* \
+                /tmp/immortalwrt-luci/applications/* package/custom/
+          rm -rf /tmp/immortalwrt-luci
+
+          find package/custom -maxdepth 4 -name Makefile \
+            -exec sed -i 's|include ../../luci.mk|include $(TOPDIR)/feeds/luci/luci.mk|g' {} +
+
+          # Update & install all feeds (scans package/custom automatically)
+          rm -rf feeds/* package/feeds/* tmp/* package/fantastic_packages/feeds
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+          ./scripts/feeds install -a -f -p passwall_packages
+          ./scripts/feeds install -a -f -p passwall_luci
+          unzip -o VHTNSS.zip
+
+      - name: Configure
+        run: |
+          patch -p1 --fuzz=3 -i "$GITHUB_WORKSPACE/diff-rac2v1k-kernel.patch"
+
+          if git diff --quiet target/linux/ipq806x/config-6.18; then
+            echo "::error::Patch diff-rac2v1k-kernel.patch NOT applied to target/linux/ipq806x/config-6.18!"
+            exit 1
+          else
+            echo "::notice::Patch diff-rac2v1k-kernel.patch applied!"
+            {
+              echo "### changes в kernel config-6.18 (${{ matrix.variant }})"
+              echo '```diff'
+              git diff target/linux/ipq806x/config-6.18
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            git diff target/linux/ipq806x/config-6.18
+          fi
+
+          cp ${{ matrix.seed }} .config
+          # ccache is enabled for CI only, so local builds of the seed are unaffected
+          echo 'CONFIG_DEVEL=y' >> .config
+          echo 'CONFIG_CCACHE=y' >> .config
+          make defconfig
+
+          # change menuconfig colors
+          echo 'export MENUCONFIG_COLOR=mono' >> ~/.bashrc
+          source ~/.bashrc
+
+      - name: Setup upterm session
+        if: ${{ github.event.inputs.ssh == 'true' }}
+        uses: owenthereal/action-upterm@v2
+        timeout-minutes: 300
+
+      # Warn about seed lines that "make defconfig" silently dropped (renamed or
+      # removed packages, unmet dependencies). Checked before the long build.
+      - name: Check seed survived defconfig
+        run: |
+          grep '^CONFIG_' "${{ matrix.seed }}" | sed 's/[[:space:]]*$//' > seed.lines
+          : > dropped.txt
+          while IFS= read -r line; do
+            grep -qxF -- "$line" .config || echo "$line" >> dropped.txt
+          done < seed.lines
+          if [ -s dropped.txt ]; then
+            while IFS= read -r line; do
+              echo "::warning::dropped by defconfig: $line"
+            done < dropped.txt
+            {
+              echo "### Seed lines dropped by defconfig (${{ matrix.variant }})"
+              echo '```'
+              cat dropped.txt
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "All seed lines survived defconfig."
+          fi
+          rm -f seed.lines dropped.txt
+
+      # sqm-scripts-nss and sqm-autorate-nss are pinned by commit and use
+      # PKG_MIRROR_HASH:=skip, so a cached tarball with the same name would hide
+      # a new PKG_SOURCE_VERSION.
+      - name: Drop cached sources of the NSS SQM packages
+        run: rm -f dl/sqm-scripts-nss-*.tar.* dl/sqm-autorate-nss-*.tar.*
+
+      - name: Download sources
+        run: |
+          set -o pipefail
+          mkdir -p ci-logs
+          if ! make -j8 download 2>&1 | tee ci-logs/download.log; then
+            echo "::warning::parallel download failed, rerunning with -j1 V=s"
+            make -j1 V=s download 2>&1 | tee ci-logs/download-j1.log | tail -n 100
+            exit 1
+          fi
+
+      # Both runs are logged to ci-logs/ for the diagnosis step below. The -j1
+      # V=s rerun only redoes what failed and shows the real error first; if it
+      # passes, the parallel failure was a race and the job carries on.
+      - name: Build
+        run: |
+          set -o pipefail
+          mkdir -p ci-logs
+          if make -j"$(nproc)" 2>&1 | tee ci-logs/build-parallel.log; then
+            exit 0
+          fi
+          echo "::warning::parallel build failed, rerunning with -j1 V=s"
+          if make -j1 V=s 2>&1 | tee ci-logs/build-j1.log | tail -n 200; then
+            mv ci-logs/build-j1.log ci-logs/build-j1-passed.log
+            echo "::warning::the -j1 rerun passed, so the parallel failure was a race"
+            exit 0
+          fi
+          exit 1
+
+      # Runs after any failed step and reads ci-logs/. Prints collapsible groups
+      # and a job summary: failing stage and package, the first error with its
+      # context, rejected patch hunks next to the current file contents, compiler
+      # errors with the source line and the kernel's own struct or declaration,
+      # unresolved module symbols, hash mismatches, kernel config symbols and
+      # memory or disk trouble.
+      - name: Diagnose build failure
+        if: failure()
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          set +e
+          LOGDIR=ci-logs
+          SUM="${GITHUB_STEP_SUMMARY:-/dev/null}"
+          mkdir -p diag
+
+          out()  { tee -a "$SUM"; }
+          sect() { echo "::group::$1"; printf '\n#### %s\n```\n' "$1" >> "$SUM"; }
+          endsect() { echo '```' >> "$SUM"; echo "::endgroup::"; }
+          # Lines A..B of a file, with real line numbers.
+          win()  { awk -v a="$2" -v b="$3" 'NR>=a && NR<=b { printf "%6d  %s\n", NR, substr($0,1,200) }' "$1"; }
+          clamp() { [ "$1" -lt 1 ] && echo 1 || echo "$1"; }
+
+          # Prefer the verbose -j1 rerun (its first error is the root cause), then the
+          # parallel run, then the download log.
+          LOG=""
+          for f in "$LOGDIR/build-j1.log" "$LOGDIR/build-parallel.log" "$LOGDIR/download.log"; do
+            if [ -s "$f" ]; then LOG="$f"; break; fi
+          done
+          if [ -z "$LOG" ]; then
+            echo "No download or build log: a step before the download failed, nothing to analyse."
+            printf '### Build failure\n\nA step before the download failed, so there is no build log.\n' >> "$SUM"
+            exit 0
+          fi
+          TOTAL=$(wc -l < "$LOG")
+          echo "Analysing $LOG ($TOTAL lines)"
+
+          # Most specific first. With V=s the compile lines carry -Werror=... flags, so
+          # a bare "error" is not used.
+          P_ROOT=': (fatal )?error:|error\[E[0-9]+\]|ERROR: modpost|Hunk #[0-9]+ FAILED|Patch failed|can.t find file to patch|undefined reference to|cannot find -l|collect2: error|internal compiler error|signal terminated program|No rule to make target|Hash mismatch|Hash of the downloaded file|No more mirrors|unmet direct dependencies|\(NEW\)|Traceback \(most recent'
+          P_PATCH='Hunk #[0-9]+ FAILED|Patch failed|can.t find file to patch'
+          P_MAKE='make\[[0-9]+\]: \*\*\* '
+
+          if [ "$LOG" = "$LOGDIR/download.log" ]; then
+            first=$(grep -nE 'No more mirrors|Hash mismatch|Hash of the downloaded file' "$LOG" | tail -n1 | cut -d: -f1)
+          fi
+          [ -n "$first" ] || first=$(grep -nE "$P_ROOT" "$LOG" | head -n1 | cut -d: -f1)
+          [ -n "$first" ] || first=$(grep -nE "$P_MAKE" "$LOG" | head -n1 | cut -d: -f1)
+          [ -n "$first" ] || first=$TOTAL
+
+          tgts=$(sed -nE 's/.*\*\*\* \[[^]]*: ([^]]+)\] Error.*/\1/p' "$LOG" | awk '!s[$0]++' | head -n 4)
+          pkgs=$(grep -oE 'ERROR: [^ ]+ failed to build' "$LOG" | sed -E 's/^ERROR: //; s/ failed to build$//' | awk '!s[$0]++' | head -n 5)
+          dir=$(head -n "$first" "$LOG" | grep 'Entering directory' | tail -n1 | sed -E "s/.*Entering directory '([^']*)'.*/\1/")
+          t1=$(printf '%s\n' "$tgts" | head -n1)
+          # The innermost make target is often a single object file; the outer ones name the stage.
+          stage=""
+          for t in $tgts; do
+            case "$t" in
+              *.prepared*|*/prepare|*/prepare-*)       stage="prepare (unpack and patch)" ;;
+              *.configured*|*/configure)               stage="configure" ;;
+              *.built*|*/compile|*/compile-*)          stage="compile" ;;
+              *.install*|*/install|*/ipkg-*|*/apk-*)   stage="install or package" ;;
+              *download*)                              stage="download" ;;
+            esac
+            [ -n "$stage" ] && break
+          done
+          grep -qE "$P_PATCH" "$LOG" && stage="patching"
+          [ "$LOG" = "$LOGDIR/download.log" ] && stage="download"
+
+          KSRC=$(ls -d build_dir/target-*/linux-*/linux-[0-9]* 2>/dev/null | head -n1)
+
+          sect "Summary"
+          {
+            echo "log:       $LOG"
+            echo "stage:     ${stage:-unknown}"
+            echo "package:   ${pkgs:-unknown}"
+            echo "make:      ${t1:-none}"
+            echo "directory: ${dir:-unknown}"
+            echo "first error (line $first):"
+            sed -n "${first}p" "$LOG" | cut -c1-300
+          } | out
+          endsect
+
+          sect "Log around the first error"
+          win "$LOG" "$(clamp $((first-30)))" $((first+12)) | out
+          endsect
+
+          sect "Distinct error lines"
+          { grep -E "$P_ROOT" "$LOG" | cut -c1-250 | awk '!s[$0]++' | head -n 30; } | out
+          endsect
+
+          # ---------------------------------------------------------------- patches
+          if grep -qE "$P_PATCH" "$LOG"; then
+            sect "Patch failure"
+            fl=$(grep -nE "$P_PATCH" "$LOG" | head -n1 | cut -d: -f1)
+            {
+              pl=$(head -n "$fl" "$LOG" | grep -E 'Applying .* using' | tail -n1)
+              pf=$(printf '%s' "$pl" | sed -nE 's/^Applying (.*) using .*/\1/p')
+              [ -n "$pf" ] || pf=$(grep -m1 -oE 'Please fix [^ ]+!' "$LOG" | sed -E 's/^Please fix //; s/!$//')
+              echo "failing patch: ${pf:-unknown}"
+              if [ -n "$pf" ] && [ -f "$pf" ]; then
+                echo "last commits touching it:"
+                git log -n 3 --format='  %h %ad %s' --date=short -- "$pf" 2>/dev/null
+              fi
+              echo "patch messages:"
+              head -n "$((fl+6))" "$LOG" | grep -E 'patching file|Hunk #|FAILED|Applying|Patch failed|can.t find file' | tail -n 12
+            } | out
+
+            find build_dir -name '*.rej' -type f 2>/dev/null | head -n 8 > diag/rej.list
+            while IFS= read -r rej; do
+              tgt=${rej%.rej}
+              {
+                echo
+                echo "---- rejected hunks: $rej"
+                head -n 60 "$rej"
+                grep -E '^@@ -[0-9]+' "$rej" | head -n 3 | while read -r h; do
+                  s=$(printf '%s' "$h" | sed -E 's/^@@ -([0-9]+).*/\1/')
+                  l=$(printf '%s' "$h" | sed -E 's/^@@ -[0-9]+,?([0-9]*) .*/\1/')
+                  l=${l:-1}
+                  a=$(clamp $((s-10))); b=$((s+l+15))
+                  echo
+                  echo "---- $tgt as it is now, lines $a-$b (hunk expected it near line $s)"
+                  win "$tgt" "$a" "$b"
+                done
+                # Identifiers the hunk expects (removed and context lines): do they still exist?
+                echo
+                echo "---- identifiers from the hunk, looked up in $tgt"
+                grep -vE '^(\+|@@|\*\*\*|---)' "$rej" \
+                  | grep -oE '[A-Za-z_][A-Za-z0-9_]{5,}' | awk '!s[$0]++' \
+                  | grep -vxE 'return|static|struct|unsigned|inline|const|void|extern|typedef|sizeof|define|include|ifdef|endif|else|while|break|continue|switch|default|volatile|signed|short|double|float' \
+                  | head -n 20 | while read -r id; do
+                      m=$(grep -nwm1 "$id" "$tgt" 2>/dev/null | head -n1 | cut -c1-110)
+                      if [ -n "$m" ]; then echo "  present   $id  ->  $m"; else echo "  MISSING   $id"; fi
+                    done
+              } | out
+            done < diag/rej.list
+            [ -s diag/rej.list ] || echo "no .rej files under build_dir (the patch did not apply at all, e.g. file not found)" | out
+            endsect
+          fi
+
+          # ------------------------------------------------------- compile errors
+          ce=$(grep -nE ': (fatal )?error:' "$LOG" | head -n1)
+          if [ -n "$ce" ]; then
+            sect "First compiler error"
+            ln=${ce%%:*}; line=${ce#*:}
+            src=$(printf '%s' "$line" | sed -nE 's/^([^: ]+):([0-9]+):.*/\1/p')
+            sln=$(printf '%s' "$line" | sed -nE 's/^([^: ]+):([0-9]+):.*/\2/p')
+            msg=$(printf '%s' "$line" | sed -E 's/^[^:]+:[0-9]+:([0-9]+:)? *//')
+            cdir=$(head -n "$ln" "$LOG" | grep 'Entering directory' | tail -n1 | sed -E "s/.*Entering directory '([^']*)'.*/\1/")
+            {
+              echo "$line" | cut -c1-300
+              f=""
+              if [ -n "$src" ]; then
+                for c in "$src" "$cdir/$src"; do [ -f "$c" ] && { f=$c; break; }; done
+                if [ -z "$f" ]; then
+                  rel=$(printf '%s' "$src" | sed -E 's#^(\.\./|\./)+##')
+                  f=$(find build_dir -path "*/$rel" -type f -print -quit 2>/dev/null)
+                fi
+              fi
+              if [ -n "$f" ] && [ -n "$sln" ]; then
+                echo; echo "---- $f around line $sln"
+                win "$f" "$(clamp $((sln-7)))" $((sln+7))
+              fi
+
+              syms=$(printf '%s\n' "$msg" | grep -oE "(‘|'|\`)[A-Za-z_][A-Za-z0-9_]*(’|')" | sed -E "s/^(‘|'|\`)//; s/(’|')\$//" | awk '!s[$0]++' | head -n 3)
+              case "$msg" in
+                *"has no member named"*)
+                  st=$(printf '%s' "$msg" | sed -nE 's/.*struct ([A-Za-z0-9_]+).*/\1/p' | head -n1)
+                  d=""
+                  [ -n "$st" ] && [ -n "$KSRC" ] && d=$(grep -rnE "^struct $st \{" "$KSRC/include" "$KSRC/net" "$KSRC/drivers/net" --include='*.h' 2>/dev/null | head -n1)
+                  if [ -n "$d" ]; then
+                    df=$(printf '%s' "$d" | cut -d: -f1); dl=$(printf '%s' "$d" | cut -d: -f2)
+                    echo; echo "---- struct $st as defined in this kernel ($df:$dl)"
+                    awk -v a="$dl" 'NR>=a { printf "%6d  %s\n", NR, substr($0,1,160); if ($0 ~ /^};/) exit }' "$df" | head -n 90
+                  else
+                    echo; echo "(struct definition not found in the kernel include, net or drivers/net trees)"
+                  fi ;;
+                *"No such file or directory"*)
+                  hdr=$(printf '%s' "$msg" | sed -nE 's/.*error: ([^ :]+): No such file.*/\1/p')
+                  echo; echo "---- header $hdr elsewhere in the trees"
+                  [ -n "$hdr" ] && find build_dir staging_dir -name "$(basename "$hdr")" -print 2>/dev/null | head -n 8 ;;
+                *)
+                  if [ -n "$KSRC" ] && [ -n "$syms" ]; then
+                    for s in $syms; do
+                      echo; echo "---- '$s' in $KSRC/include"
+                      r=$(grep -rnw -- "$s" "$KSRC/include" --include='*.h' 2>/dev/null | head -n 6 | cut -c1-200)
+                      [ -n "$r" ] && echo "$r" || echo "  not in this kernel's headers: removed, renamed, or defined by the package itself"
+                    done
+                  fi ;;
+              esac
+            } | out
+            endsect
+          fi
+
+          if grep -q 'ERROR: modpost' "$LOG"; then
+            sect "Kernel module symbols that do not resolve"
+            {
+              grep 'ERROR: modpost' "$LOG" | cut -c1-220 | awk '!s[$0]++' | head -n 12
+              for s in $(sed -nE 's/.*modpost: "([^"]+)".*/\1/p' "$LOG" | awk '!s[$0]++' | head -n 5); do
+                echo; echo "---- is $s exported by this kernel?"
+                if [ -n "$KSRC" ]; then
+                  r=$(timeout 90 grep -rnE "EXPORT_SYMBOL[A-Z_]*\($s[,)]" "$KSRC" --include='*.c' 2>/dev/null | head -n 3 | cut -c1-200)
+                  [ -n "$r" ] && echo "$r" || echo "  no EXPORT_SYMBOL for it: removed, renamed or GPL-only in $(basename "$KSRC")"
+                fi
+              done
+            } | out
+            endsect
+          fi
+
+          # ------------------------------------------------------ other categories
+          if grep -qE 'Hash mismatch|Hash of the downloaded file|No more mirrors' "$LOG"; then
+            sect "Download or hash problem"
+            {
+              grep -E 'Hash mismatch|Hash of the downloaded file|No more mirrors' "$LOG" | cut -c1-300 | awk '!s[$0]++' | head -n 10
+              echo
+              echo "A new PKG_SOURCE_VERSION needs a matching PKG_MIRROR_HASH (or PKG_MIRROR_HASH:=skip); a changed PKG_HASH needs the new sha256."
+            } | out
+            endsect
+          fi
+
+          if grep -qE '\(NEW\)|unmet direct dependencies' "$LOG"; then
+            sect "Kernel config symbols"
+            {
+              grep -E '\(NEW\)|unmet direct dependencies' "$LOG" | cut -c1-200 | awk '!s[$0]++' | head -n 20
+              echo
+              echo "Set each missing symbol (y, m or n) in $(ls target/linux/ipq806x/config-* 2>/dev/null | tail -n1)."
+            } | out
+            endsect
+          fi
+
+          if grep -qE 'signal terminated program|internal compiler error|virtual memory exhausted|No space left on device|Killed$' "$LOG"; then
+            sect "Resource problem"
+            {
+              grep -E 'signal terminated program|internal compiler error|virtual memory exhausted|No space left on device|Killed$' "$LOG" | head -n 5 | cut -c1-200
+              df -h / | tail -n2; free -m | sed -n 1,2p
+              echo "Out of memory or disk: try a lower -j, or rerun the job."
+            } | out
+            endsect
+          fi
+
+          # ------------------------------------------------------------ environment
+          sect "Environment"
+          {
+            echo "commit: $(git log -1 --format='%h %s' 2>/dev/null)"
+            echo "kernel build dir: ${KSRC:-none}"
+            kf=$(ls include/kernel-[0-9]* 2>/dev/null | tail -n1)
+            [ -n "$kf" ] && grep -hE '^LINUX_VERSION-' "$kf"
+            g=$(ls staging_dir/toolchain-*/bin/*-gcc 2>/dev/null | head -n1)
+            [ -n "$g" ] && "$g" --version 2>/dev/null | head -n1
+            df -h / | tail -n1
+            free -m | sed -n 2p
+          } | out
+          endsect
+
+          # ------------------------------------------------------------- artefacts
+          cp .config diag/dot-config 2>/dev/null
+          [ -n "$KSRC" ] && cp "$KSRC/.config" diag/kernel-dot-config 2>/dev/null
+          find build_dir -name '*.rej' -type f 2>/dev/null | head -n 50 | while read -r r; do
+            mkdir -p "diag/rej/$(dirname "$r")" && cp "$r" "diag/rej/$r"
+          done
+          if [ -n "$dir" ] && [ -d "$dir" ]; then
+            find "$dir" -maxdepth 3 \( -name config.log -o -name CMakeError.log -o -name CMakeOutput.log \) -print 2>/dev/null | head -n 6 | while read -r c; do
+              cp --parents "$c" diag/ 2>/dev/null
+            done
+          fi
+          echo "Logs and diagnostics are uploaded as the artifact build-failure-*."
+          exit 0
+
+      - name: Upload failure logs
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: build-failure-${{ matrix.device }}-${{ matrix.variant }}
+          path: |
+            ci-logs/
+            diag/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      # These run even when the build failed, so the next attempt starts warm.
+      - name: Save downloads cache
+        if: always() && steps.dl-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: dl
+          key: dl-${{ matrix.device }}-${{ hashFiles('feeds.conf.default', matrix.seed) }}
+
+      # On a cancelled run make/ccache are still writing to .ccache when the save
+      # step starts, so tar fails with "file changed as we read it" and the cache
+      # is lost. Stop make and wait (up to 60 s) for running ccache jobs to finish.
+      - name: Stop leftover build processes
+        if: always()
+        run: |
+          pkill -TERM -x make || true
+          for i in $(seq 1 30); do
+            pgrep -x ccache >/dev/null || break
+            sleep 2
+          done
+          CCACHE_DIR=.ccache staging_dir/host/bin/ccache -s || true
+
+      - name: Save compiler cache (ccache)
+        if: always()
+        uses: actions/cache/save@v5
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.device }}-${{ matrix.variant }}-${{ github.sha }}
+
+      - name: Collect images
+        run: |
+          mkdir -p out
+          cp bin/targets/ipq806x/generic/openwrt-nss-*-${{ matrix.device }}-* out/
+          cp bin/targets/ipq806x/generic/openwrt-nss-*-${{ matrix.device }}.manifest out/
+          # Variants other than "std" get their name in the file names so releases never collide.
+          if [ "${{ matrix.variant }}" != "std" ]; then
+            for f in out/*; do
+              mv "$f" "out/$(basename "$f" | sed 's/^openwrt-nss-/openwrt-nss-${{ matrix.variant }}-/')"
+            done
+          fi
+          (cd out && sha256sum * > sha256sums-${{ matrix.device }}-${{ matrix.variant }})
+          ls -la out
+
+      - name: Upload images
+        uses: actions/upload-artifact@v6
+        with:
+          name: openwrt-nss-${{ matrix.device }}-${{ matrix.variant }}
+          path: out/
+          retention-days: 30
+
+      - name: Collect module packages
+        if: ${{ github.event.inputs.uploadPackages == 'true' }}
+        run: |
+          mkdir -p out-packages/target-kmods out-packages/feeds-packages
+          cp -r bin/targets/ipq806x/generic/packages/* out-packages/target-kmods/ 2>/dev/null || true
+          cp -r bin/packages/* out-packages/feeds-packages/ 2>/dev/null || true
+          tar -czf packages-${{ matrix.device }}-${{ matrix.variant }}.tar.gz -C out-packages .
+          ls -lh packages-${{ matrix.device }}-${{ matrix.variant }}.tar.gz
+
+      - name: Upload module packages
+        if: ${{ github.event.inputs.uploadPackages == 'true' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: openwrt-nss-packages-${{ matrix.device }}-${{ matrix.variant }}
+          path: packages-${{ matrix.device }}-${{ matrix.variant }}.tar.gz
+          retention-days: 30
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download images
+        uses: actions/download-artifact@v7
+        with:
+          path: out
+          merge-multiple: true
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" out/* \
+            --repo "${{ github.repository }}" \
+            --title "OpenWrt NSS ${{ github.ref_name }}" \
+            --notes "Images for the Netgear R7800, built from OpenWrt master. See the README for the test status."
