@@ -2,7 +2,6 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=sqm-autorate-nss
 PKG_VERSION:=20261127
-
 PKG_RELEASE:=1
 
 PKG_SOURCE_PROTO:=git
