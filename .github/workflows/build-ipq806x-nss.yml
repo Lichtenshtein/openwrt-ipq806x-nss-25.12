@@ -174,11 +174,7 @@ jobs:
           ./scripts/feeds update -a
 
           # Dirs
-          mkdir -p /tmp/ext_repos \
-                   package/custom \
-                   tmp/ext_repos/immortalwrt_src/package \
-                   tmp/ext_repos/xwrt_src/package \
-                   tmp/ext_repos/lede_src/package
+          mkdir -p /tmp/ext_repos package/custom
 
           # Selectively pull only the necessary packages
           # For multiple packages, separate by spaces: `git sparse-checkout set net/hysteria net/another_package`
@@ -212,6 +208,7 @@ jobs:
             package/utils/pcat-manager/
           git -C /tmp/immortal-src checkout
 
+          mkdir -p /tmp/ext_repos/immortalwrt_src/package
           cp -r /tmp/immortal-src/package/emortal/* \
                 /tmp/immortal-src/package/firmware/* \
                 /tmp/immortal-src/package/kernel/* \
@@ -245,6 +242,7 @@ jobs:
             package/utils/ucode/
           git -C /tmp/x-wrt-src checkout
 
+          mkdir -p /tmp/ext_repos/xwrt_src/package
           cp -r /tmp/x-wrt-src/package/firmware/* \
                 /tmp/x-wrt-src/package/independent/* \
                 /tmp/x-wrt-src/package/kernel/* \
@@ -266,6 +264,7 @@ jobs:
             package/system/rdloader/
           git -C /tmp/lede-src checkout
 
+          mkdir -p /tmp/ext_repos/lede_src/package
           cp -r /tmp/lede-src/package/lean/* \
                 /tmp/lede-src/package/network/services/* \
                 /tmp/lede-src/package/system/* \
