@@ -260,15 +260,15 @@ jobs:
             package/lean/srelay/ \
             package/lean/vsftpd-alt/ \
             package/network/services/e2guardian/ \
-            package/utils/dpdk/ \
+            package/network/utils/dpdk/ \
             package/system/rdloader/
           git -C /tmp/lede-src checkout
 
           mkdir -p /tmp/ext_repos/lede_src/package
           cp -r /tmp/lede-src/package/lean/* \
                 /tmp/lede-src/package/network/services/* \
-                /tmp/lede-src/package/system/* \
-                /tmp/lede-src/package/utils/* /tmp/ext_repos/lede_src/package/
+                /tmp/lede-src/package/network/utils/* \
+                /tmp/lede-src/package/system/* /tmp/ext_repos/lede_src/package/
           rm -rf /tmp/lede-src
 
           # Clone fantastic-packages repo
