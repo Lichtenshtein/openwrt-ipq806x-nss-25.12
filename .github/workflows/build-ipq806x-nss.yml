@@ -24,6 +24,11 @@ on:
         description: 'Upload module packages (.ipk/.apk) as artifact'
         type: boolean
         default: false
+      # Compiles all <*> and <M> packages, generates the Packages / packages.adb index files (package/index), skips building the .bin router firmware, and automatically archives and uploads *-std even if uploadPackages not ticked
+      packagesOnly:
+        description: 'Compile packages only (skip kernel/firmware image assembly)'
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -595,11 +600,18 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p ci-logs
-          if make -j"$(nproc)" 2>&1 | tee ci-logs/build-parallel.log; then
+
+          if [ "${{ github.event.inputs.packagesOnly }}" = "true" ]; then
+            BUILD_TARGETS="tools/install toolchain/install package/compile package/index"
+          else
+            BUILD_TARGETS=""
+          fi
+
+          if make -j"$(nproc)" $BUILD_TARGETS 2>&1 | tee ci-logs/build-parallel.log; then
             exit 0
           fi
           echo "::warning::parallel build failed, rerunning with -j1 V=s"
-          if make -j1 V=s 2>&1 | tee ci-logs/build-j1.log | tail -n 200; then
+          if make -j1 V=s $BUILD_TARGETS 2>&1 | tee ci-logs/build-j1.log | tail -n 200; then
             mv ci-logs/build-j1.log ci-logs/build-j1-passed.log
             echo "::warning::the -j1 rerun passed, so the parallel failure was a race"
             exit 0
@@ -914,6 +926,7 @@ jobs:
           key: ccache-${{ matrix.device }}-${{ matrix.variant }}-${{ github.sha }}
 
       - name: Collect images
+        if: ${{ github.event.inputs.packagesOnly != 'true' }}
         run: |
           mkdir -p out
           cp bin/targets/ipq806x/generic/openwrt-nss-*-${{ matrix.device }}-* out/
@@ -928,6 +941,7 @@ jobs:
           ls -la out
 
       - name: Upload images
+        if: ${{ github.event.inputs.packagesOnly != 'true' }}
         uses: actions/upload-artifact@v6
         with:
           name: openwrt-nss-${{ matrix.device }}-${{ matrix.variant }}
@@ -935,7 +949,7 @@ jobs:
           retention-days: 30
 
       - name: Collect module packages
-        if: ${{ github.event.inputs.uploadPackages == 'true' }}
+        if: ${{ github.event.inputs.uploadPackages == 'true' || github.event.inputs.packagesOnly == 'true' }}
         run: |
           mkdir -p out-packages/target-kmods out-packages/feeds-packages
           cp -r bin/targets/ipq806x/generic/packages/* out-packages/target-kmods/ 2>/dev/null || true
@@ -944,7 +958,7 @@ jobs:
           ls -lh packages-${{ matrix.device }}-${{ matrix.variant }}.tar.gz
 
       - name: Upload module packages
-        if: ${{ github.event.inputs.uploadPackages == 'true' }}
+        if: ${{ github.event.inputs.uploadPackages == 'true' || github.event.inputs.packagesOnly == 'true' }}
         uses: actions/upload-artifact@v6
         with:
           name: openwrt-nss-packages-${{ matrix.device }}-${{ matrix.variant }}
