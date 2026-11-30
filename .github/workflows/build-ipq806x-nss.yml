@@ -288,12 +288,15 @@ jobs:
           git clone --depth 1 https://github.com/kenzok8/small.git /tmp/ext_repos/kenzo_small
           git clone --depth 1 https://github.com/kenzok8/openwrt-packages.git /tmp/ext_repos/kenzo_openwrt
           git clone --depth 1 https://github.com/xuanranran/openwrt-packages.git /tmp/ext_repos/xuanranran
+          git clone --depth 1 https://github.com/coolsnowwolf/packages.git /tmp/ext_repos/lede_pkg
+          git clone --depth 1 https://github.com/coolsnowwolf/luci.git /tmp/ext_repos/lede_luci
 
           # Run Python script to automatically merge unique packages & newer versions
           python3 - << 'EOF'
           import csv, datetime, os, re, shutil, subprocess
 
           # Core packages/subtrees that must NEVER be overwritten to protect NSS & base system
+          # "golang", "rust", "python3", "perl", "node", "mbedtls", "openssl", "curl", "kernel"
           PROTECTED_PREFIXES = (
               "base-files", "busybox", "dnsmasq", "dropbear", "firewall", "fstools",
               "fwtool", "glibc", "hostapd", "iw", "libubox", "luci-base",
@@ -301,33 +304,82 @@ jobs:
               "mtd", "musl", "netifd", "nss-", "odhcp", "opkg", "apk", "procd",
               "qca-", "rpcd", "swconfig", "toolchain", "ubox", "ubus", "uci",
               "uclient", "ucode", "uhttpd", "urngd", "usign", "wpa-supplicant",
-              "golang", "rust", "python3", "perl", "node", "mbedtls", "openssl", "curl"
+              "sqm-autorate"
           )
 
           # Optional: Explicitly allow specific core overrides you tested (from your previous script)
           FORCE_ALLOW = {"ucode", "urngd", "nat46", "r8152", "ntfs3", "gst1-libav"}
 
-          def get_pkg_version(makefile_path):
+          def normalize_ver_str(raw_v, raw_r):
+              if not raw_v or "$" in raw_v or "(" in raw_v:
+                  return None
+              # Strip prefixes like 'v', 'Release', 'miniupnpc_', 'linkease-runtime-v'
+              v = re.sub(r"^[a-zA-Z][a-zA-Z0-9_-]*?(\d)", r"\1", raw_v)
+              # Normalize pre-release tags so dpkg sorts rc/beta/alpha before final release
+              v = re.sub(r"[_-](alpha|beta|rc|pre)", r"~\1", v, flags=re.I)
+              # Replace remaining underscores with dots
+              v = v.replace("_", ".")
+              if not re.match(r"^\d", v):
+                  return None
+
+              r = raw_r if (raw_r and "$" not in raw_r and "(" not in raw_r and ":=" not in raw_r) else "0"
+              r = re.sub(r"[^0-9a-zA-Z.+~]", "", r) or "0"
+              return f"{v}-{r}"
+
+          def get_git_timestamp(pkg_dir):
+              try:
+                  res = subprocess.run(
+                      ["git", "-C", pkg_dir, "log", "-1", "--format=%ct", "--", "."],
+                      capture_output=True, text=True, timeout=5
+                  )
+                  ts = res.stdout.strip()
+                  return int(ts) if ts.isdigit() else 0
+              except Exception:
+                  return 0
+
+          def get_pkg_meta(pkg_dir):
+              makefile_path = os.path.join(pkg_dir, "Makefile")
               try:
                   with open(makefile_path, "r", errors="ignore") as f:
                       content = f.read()
-                  ver = re.search(r"^PKG_VERSION\s*:?=\s*([^\s#]+)", content, re.M)
-                  sdate = re.search(r"^PKG_SOURCE_DATE\s*:?=\s*([^\s#]+)", content, re.M)
-                  rel = re.search(r"^PKG_RELEASE\s*:?=\s*([^\s#]+)", content, re.M)
+                  # Use [ \t]* so empty assignments never grab the next line
+                  ver = re.search(r"^PKG_VERSION[ \t]*:?=[ \t]*([^\s#]+)", content, re.M)
+                  sdate = re.search(r"^PKG_SOURCE_DATE[ \t]*:?=[ \t]*([^\s#]+)", content, re.M)
+                  rel = re.search(r"^PKG_RELEASE[ \t]*:?=[ \t]*([^\s#]+)", content, re.M)
 
-                  v = ver.group(1) if ver else (sdate.group(1).replace("-", ".") if sdate else "0")
-                  r = rel.group(1) if rel else "0"
-                  # Skip dynamic git/macro versions that can't be reliably compared
-                  if "$" in v or "(" in v or "$" in r:
-                      return None
-                  return f"{v}-{r}"
+                  raw_v = ver.group(1) if ver else (sdate.group(1).replace("-", ".") if sdate else None)
+                  raw_r = rel.group(1) if rel else "0"
+                  norm_v = normalize_ver_str(raw_v, raw_r)
+                  git_ts = get_git_timestamp(pkg_dir) if norm_v is None else 0
+                  return (norm_v, git_ts)
               except Exception:
-                  return None
+                  return (None, 0)
 
-          def is_newer(ver_new, ver_old):
-              if not ver_new or not ver_old:
-                  return False
-              return subprocess.run(["dpkg", "--compare-versions", ver_new, "gt", ver_old]).returncode == 0
+          def is_newer(meta_new, meta_old):
+              ver_new, ts_new = meta_new
+              ver_old, ts_old = meta_old
+              # 1. Both have valid numeric versions -> compare with dpkg
+              if ver_new and ver_old:
+                  res = subprocess.run(
+                      ["dpkg", "--compare-versions", ver_new, "gt", ver_old],
+                      stderr=subprocess.DEVNULL
+                  )
+                  return res.returncode == 0
+              # 2. Candidate has a real version while baseline has none -> candidate wins
+              if ver_new and not ver_old:
+                  return True
+              # 3. Neither has a version (typical for luci-app-*) -> compare git commit dates
+              if not ver_new and not ver_old and ts_new > 0 and ts_old > 0:
+                  return ts_new > ts_old
+              return False
+
+          def format_meta(meta):
+              ver, ts = meta
+              if ver:
+                  return ver
+              if ts > 0:
+                  return f"git-{datetime.datetime.fromtimestamp(ts, datetime.UTC):%Y.%m.%d}"
+              return "unversioned"
 
           # Index baseline packages from official package/ and feeds/
           baseline = {}
@@ -336,7 +388,7 @@ jobs:
                   if "Makefile" in files:
                       pkg = os.path.basename(root)
                       if pkg not in baseline:
-                          baseline[pkg] = (root, get_pkg_version(os.path.join(root, "Makefile")))
+                          baseline[pkg] = (root, get_pkg_meta(root))
 
           # Pass 1: Find the highest version across all external repos (order = tie-breaker)
           repos = [
@@ -351,10 +403,11 @@ jobs:
               "/tmp/ext_repos/fantastic_packages",
               "/tmp/ext_repos/xuanranran",
               "/tmp/ext_repos/tcpdump",
+              "/tmp/ext_repos/lede_luci",
+              "/tmp/ext_repos/lede_pkg",
           ]
 
           best_candidates = {}  # pkg -> (src_path, version, repo_name)
-
           for repo in repos:
               if not os.path.exists(repo):
                   continue
@@ -377,51 +430,52 @@ jobs:
                   if pkg not in FORCE_ALLOW and any(pkg == p or pkg.startswith(p) for p in PROTECTED_PREFIXES):
                       continue
 
-                  cand_ver = get_pkg_version(os.path.join(root, "Makefile"))
+                  cand_meta = get_pkg_meta(root)
 
                   if pkg not in best_candidates:
-                      best_candidates[pkg] = (root, cand_ver, repo_label)
+                      best_candidates[pkg] = (root, cand_meta, repo_label)
                   else:
-                      _, best_ver, _ = best_candidates[pkg]
-                      if is_newer(cand_ver, best_ver):
-                          best_candidates[pkg] = (root, cand_ver, repo_label)
+                      _, best_meta, _ = best_candidates[pkg]
+                      if is_newer(cand_meta, best_meta):
+                          best_candidates[pkg] = (root, cand_meta, repo_label)
 
           # Pass 2: Copy only the final winners into package/custom/
           audit_rows = []
           for pkg in sorted(best_candidates.keys()):
-              src_path, win_ver, repo_label = best_candidates[pkg]
+              src_path, win_meta, repo_label = best_candidates[pkg]
               dest = os.path.join("package/custom", pkg)
-          
+
               if pkg not in baseline:
                   shutil.copytree(src_path, dest, symlinks=True)
-                  audit_rows.append(("NEW", pkg, "-", win_ver or "unversioned", repo_label))
+                  audit_rows.append(("NEW", pkg, "-", format_meta(win_meta), repo_label))
               else:
-                  base_path, base_ver = baseline[pkg]
-                  if is_newer(win_ver, base_ver):
+                  base_path, base_meta = baseline[pkg]
+                  if is_newer(win_meta, base_meta):
                       if os.path.exists(base_path) and not base_path.startswith("package/kernel/linux"):
                           shutil.rmtree(base_path, ignore_errors=True)
                       shutil.copytree(src_path, dest, symlinks=True)
-                      audit_rows.append(("UPDATED", pkg, base_ver or "unversioned", win_ver or "unversioned", repo_label))
-          
+                      audit_rows.append(("UPDATED", pkg, format_meta(base_meta), format_meta(win_meta), repo_label))
+
           # Write CSV report
           with open("/tmp/package_audit.csv", "w", newline="") as f:
               writer = csv.writer(f)
               writer.writerow(["Action", "Package", "Old_Version", "New_Version", "Source_Repo"])
               writer.writerows(audit_rows)
-          
+
           # Write Markdown report
-          new_count = sum(1 for r in audit_rows if r[0] == "NEW")
-          upd_count = sum(1 for r in audit_rows if r[0] == "UPDATED")
-          
+          new_count = sum(1 for r in audit_rows if r == "NEW")
+          upd_count = sum(1 for r in audit_rows if r == "UPDATED")
+          now_utc = datetime.datetime.now(datetime.UTC)
+
           with open("/tmp/package_audit.md", "w") as f:
-              f.write(f"# Custom Package Merge Audit ({datetime.datetime.utcnow():%Y-%m-%d %H:%M UTC})\n\n")
+              f.write(f"# Custom Package Merge Audit ({now_utc:%Y-%m-%d %H:%M UTC})\n\n")
               f.write(f"- **New unique packages added:** {new_count}\n")
               f.write(f"- **Existing packages upgraded:** {upd_count}\n\n")
               f.write("| Action | Package | Old Version | New Version | Source Repo |\n")
               f.write("| :--- | :--- | :--- | :--- | :--- |\n")
               for action, pkg, old_v, new_v, repo in audit_rows:
                   f.write(f"| `{action}` | **{pkg}** | `{old_v}` | `{new_v}` | `{repo}` |\n")
-          
+
           print(f"Audit complete: {new_count} NEW, {upd_count} UPDATED.")
           EOF
 
