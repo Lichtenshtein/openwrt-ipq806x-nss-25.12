@@ -286,6 +286,40 @@ jobs:
           # Rename the package inside the Makefile so OpenWrt treats it as a distinct package
           sed -i -e 's/luci-app-tcpdump/luci-app-tcpdump2/g' -e 's/TITLE:=TCP traffic capture interface/TITLE:=TCP traffic capture interface (v2)/' /tmp/ext_repos/tcpdump/luci-app-tcpdump2/Makefile
 
+          # Checkout zapret
+          git clone --depth 1 https://github.com/remittor/zapret-openwrt.git /tmp/ext_repos/zapret
+          git clone --depth 1 https://github.com/1andrevich/zapret2-openwrt.git /tmp/ext_repos/zapret2
+
+          git clone --depth 1 --filter=blob:none --no-checkout https://github.com/RomanKern89/zaprett-openwrt.git /tmp/zaprett
+
+          git -C /tmp/zaprett sparse-checkout init --no-cone
+
+          git -C /tmp/zaprett sparse-checkout set \
+            package/lean/fogvdn/ \
+            package/lean/luci-app-fogvdn/ \
+            package/lean/srelay/ \
+            package/lean/vsftpd-alt/ \
+            package/network/services/e2guardian/ \
+            package/network/utils/dpdk/ \
+            package/system/rdloader/
+          git -C /tmp/zaprett checkout
+
+          mkdir -p /tmp/ext_repos/zaprett
+          cp -r /tmp/zaprett/packages/luci-app-zaprett/* \
+                /tmp/zaprett/packages/zaprett-nfqws/* \
+                /tmp/zaprett/packages/zaprett-nfqws2/* \
+                /tmp/zaprett/packages/zaprett/* /tmp/ext_repos/zaprett
+          rm -rf /tmp/zaprett
+
+          # Checkout ByeDPI
+          git clone --depth 1 https://github.com/DPITrickster/ByeDPI-OpenWrt.git /tmp/ext_repos/byedpi
+
+          # Checkout amneziawg
+          git clone --depth 1 https://github.com/2Grey/awg-openwrt.git /tmp/ext_repos/amneziawg
+
+          # Checkout Tailscale
+          git clone --depth 1 https://github.com/Tokisaki-Galaxy/luci-app-tailscale-community.git /tmp/ext_repos/tailscale
+
           # Shallow-clone all external repos into /tmp/ext_repos
           git clone --depth 1 https://github.com/immortalwrt/luci.git /tmp/ext_repos/immortalwrt_luci
           git clone --depth 1 https://github.com/x-wrt/packages.git /tmp/ext_repos/xwrt_pkg
@@ -295,6 +329,15 @@ jobs:
           git clone --depth 1 https://github.com/xuanranran/openwrt-packages.git /tmp/ext_repos/xuanranran
           git clone --depth 1 https://github.com/coolsnowwolf/packages.git /tmp/ext_repos/lede_pkg
           git clone --depth 1 https://github.com/coolsnowwolf/luci.git /tmp/ext_repos/lede_luci
+          git clone --depth 1 https://github.com/MIAOBUSI/luci-app-adguardhome.git /tmp/ext_repos/luci-app-adguardhome
+          git clone --depth 1 https://github.com/fildunsky/luci-app-5gmodem.git /tmp/ext_repos/luci-app-5gmodem
+          git clone --depth 1 https://github.com/w9315273/luci-app-pulse.git /tmp/ext_repos/luci-app-pulse
+          git clone --depth 1 https://github.com/w9315273/openwrt-traffic-stats.git /tmp/ext_repos/luci-app-traffic-stats
+          git clone --depth 1 https://github.com/w9315273/luci-app-adguardhome.git /tmp/ext_repos/luci-app-adguardhome-tk
+          git clone --depth 1 https://github.com/torguardvpn/luci-app-easymesh.git /tmp/ext_repos/luci-app-easymesh
+          git clone --depth 1 https://github.com/Denis11212/luci-app-disks-info.git /tmp/ext_repos/luci-app-disks-info
+          git clone --depth 1 https://github.com/gSpotx2f/trusttunnel-openwrt.git /tmp/ext_repos/trusttunnel
+          git clone --depth 1 https://github.com/timsaya/luci-app-bandix-plus.git /tmp/ext_repos/luci-app-bandix-plus
 
           # Run Python script to automatically merge unique packages & newer versions
           python3 - << 'EOF'
@@ -388,12 +431,27 @@ jobs:
               "/tmp/ext_repos/xwrt_pkg",
               "/tmp/ext_repos/immortalwrt_src/package",
               "/tmp/ext_repos/xwrt_src/package",
+              "/tmp/ext_repos/tcpdump",
+              "/tmp/ext_repos/luci-app-adguardhome",
+              "/tmp/ext_repos/luci-app-pulse",
+              "/tmp/ext_repos/luci-app-traffic-stats",
+              "/tmp/ext_repos/luci-app-adguardhome-tk",
+              "/tmp/ext_repos/luci-app-5gmodem",
+              "/tmp/ext_repos/luci-app-easymesh",
+              "/tmp/ext_repos/luci-app-disks-info",
+              "/tmp/ext_repos/luci-app-bandix-plus",
+              "/tmp/ext_repos/zapret",
+              "/tmp/ext_repos/zapret2",
+              "/tmp/ext_repos/zaprett",
+              "/tmp/ext_repos/amneziawg",
+              "/tmp/ext_repos/byedpi",
+              "/tmp/ext_repos/tailscale",
+              "/tmp/ext_repos/trusttunnel",
               "/tmp/ext_repos/kenzo_jell",
               "/tmp/ext_repos/kenzo_small",
               "/tmp/ext_repos/kenzo_openwrt",
               "/tmp/ext_repos/fantastic_packages",
               "/tmp/ext_repos/xuanranran",
-              "/tmp/ext_repos/tcpdump",
               # LEDE repos at the end, restricted by NEW_ONLY_REPOS
               "/tmp/ext_repos/lede_src/package",
               "/tmp/ext_repos/lede_pkg",
