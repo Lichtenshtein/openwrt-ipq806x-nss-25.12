@@ -320,6 +320,29 @@ jobs:
           # Checkout Tailscale
           git clone --depth 1 https://github.com/Tokisaki-Galaxy/luci-app-tailscale-community.git /tmp/ext_repos/tailscale
 
+          # Checkout TrustTunnel
+          git clone --depth 1 https://github.com/gSpotx2f/trusttunnel-openwrt.git /tmp/ext_repos/trusttunnel
+
+          # Checkout ruantiblock
+          git clone --depth 1 https://github.com/gSpotx2f/ruantiblock_openwrt.git /tmp/ext_repos/ruantiblock
+
+          # Checkout NetShift
+          git clone --depth 1 https://github.com/yandexru45/netshift.git /tmp/ext_repos/netshift
+
+          # Checkout dreamboxone
+          git clone --depth 1 https://github.com/dreamboxone/zirgozar.git /tmp/ext_repos/zirgozar
+          git clone --depth 1 https://github.com/dreamboxone/gozarbin.git /tmp/ext_repos/gozarbin
+          git clone --depth 1 https://github.com/dreamboxone/rozaneh.git /tmp/ext_repos/rozaneh
+          git clone --depth 1 https://github.com/dreamboxone/gvpn.git /tmp/ext_repos/gvpn
+          git clone --depth 1 https://github.com/dreamboxone/ikev2-openwrt.git /tmp/ext_repos/ikev2-openwrt
+          git clone --depth 1 https://github.com/dreamboxone/obackup.git /tmp/ext_repos/obackup
+          git clone --depth 1 https://github.com/dreamboxone/opsiphon.git /tmp/ext_repos/opsiphon
+          git clone --depth 1 https://github.com/dreamboxone/makhzan.git /tmp/ext_repos/makhzan
+          git clone --depth 1 https://github.com/dreamboxone/pol.git /tmp/ext_repos/pol
+          
+          # Checkout HomeProxy
+          git clone --depth 1 https://github.com/ezdizzy/ravnex.git /tmp/ext_repos/ravnex
+
           # Shallow-clone all external repos into /tmp/ext_repos
           git clone --depth 1 https://github.com/immortalwrt/luci.git /tmp/ext_repos/immortalwrt_luci
           git clone --depth 1 https://github.com/x-wrt/packages.git /tmp/ext_repos/xwrt_pkg
@@ -336,8 +359,10 @@ jobs:
           git clone --depth 1 https://github.com/w9315273/luci-app-adguardhome.git /tmp/ext_repos/luci-app-adguardhome-tk
           git clone --depth 1 https://github.com/torguardvpn/luci-app-easymesh.git /tmp/ext_repos/luci-app-easymesh
           git clone --depth 1 https://github.com/Denis11212/luci-app-disks-info.git /tmp/ext_repos/luci-app-disks-info
-          git clone --depth 1 https://github.com/gSpotx2f/trusttunnel-openwrt.git /tmp/ext_repos/trusttunnel
           git clone --depth 1 https://github.com/timsaya/luci-app-bandix-plus.git /tmp/ext_repos/luci-app-bandix-plus
+          git clone --depth 1 https://github.com/xyzmean/splify.git /tmp/ext_repos/splify
+          git clone --depth 1 https://github.com/xyzmean/easyunblock.git /tmp/ext_repos/easyunblock
+          git clone --depth 1 https://github.com/atcaai/luci-app-client-manager.git /tmp/ext_repos/luci-app-client-manager
 
           # Run Python script to automatically merge unique packages & newer versions
           python3 - << 'EOF'
@@ -427,10 +452,6 @@ jobs:
 
           # Pass 1: Scan external repos in priority order (order = tie-breaker for unversioned apps)
           repos = [
-              "/tmp/ext_repos/immortalwrt_luci",
-              "/tmp/ext_repos/xwrt_pkg",
-              "/tmp/ext_repos/immortalwrt_src/package",
-              "/tmp/ext_repos/xwrt_src/package",
               "/tmp/ext_repos/tcpdump",
               "/tmp/ext_repos/luci-app-adguardhome",
               "/tmp/ext_repos/luci-app-pulse",
@@ -447,10 +468,29 @@ jobs:
               "/tmp/ext_repos/byedpi",
               "/tmp/ext_repos/tailscale",
               "/tmp/ext_repos/trusttunnel",
+              "/tmp/ext_repos/ruantiblock",
+              "/tmp/ext_repos/splify",
+              "/tmp/ext_repos/netshift",
+              "/tmp/ext_repos/easyunblock",
+              "/tmp/ext_repos/luci-app-client-manager",
+              "/tmp/ext_repos/zirgozar",
+              "/tmp/ext_repos/gozarbin",
+              "/tmp/ext_repos/rozaneh",
+              "/tmp/ext_repos/ravnex",
+              "/tmp/ext_repos/gvpn",
+              "/tmp/ext_repos/ikev2-openwrt",
+              "/tmp/ext_repos/obackup",
+              "/tmp/ext_repos/opsiphon",
+              "/tmp/ext_repos/makhzan",
+              "/tmp/ext_repos/pol",
               "/tmp/ext_repos/kenzo_jell",
               "/tmp/ext_repos/kenzo_small",
               "/tmp/ext_repos/kenzo_openwrt",
               "/tmp/ext_repos/fantastic_packages",
+              "/tmp/ext_repos/immortalwrt_luci",
+              "/tmp/ext_repos/xwrt_pkg",
+              "/tmp/ext_repos/immortalwrt_src/package",
+              "/tmp/ext_repos/xwrt_src/package",
               "/tmp/ext_repos/xuanranran",
               # LEDE repos at the end, restricted by NEW_ONLY_REPOS
               "/tmp/ext_repos/lede_src/package",
