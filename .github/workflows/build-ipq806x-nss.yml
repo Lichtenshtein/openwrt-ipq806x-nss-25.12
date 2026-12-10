@@ -339,7 +339,16 @@ jobs:
           git clone --depth 1 https://github.com/dreamboxone/opsiphon.git /tmp/ext_repos/opsiphon
           git clone --depth 1 https://github.com/dreamboxone/makhzan.git /tmp/ext_repos/makhzan
           git clone --depth 1 https://github.com/dreamboxone/pol.git /tmp/ext_repos/pol
-          
+
+          # Checkout mossdef
+          git clone --depth 1 https://github.com/mossdef-org/https-dns-proxy.git /tmp/ext_repos/https-dns-proxy
+          git clone --depth 1 https://github.com/mossdef-org/luci-app-https-dns-proxy.git /tmp/ext_repos/luci-app-https-dns-proxy
+          git clone --depth 1 https://github.com/mossdef-org/luci-app-advanced-reboot.git /tmp/ext_repos/luci-app-advanced-reboot
+          git clone --depth 1 https://github.com/mossdef-org/adblock-fast.git /tmp/ext_repos/adblock-fast
+          git clone --depth 1 https://github.com/mossdef-org/luci-app-adblock-fast.git /tmp/ext_repos/luci-app-adblock-fast
+          git clone --depth 1 https://github.com/mossdef-org/netclient.git /tmp/ext_repos/netclient
+          git clone --depth 1 https://github.com/mossdef-org/mwan4.git /tmp/ext_repos/mwan4
+
           # Checkout HomeProxy
           git clone --depth 1 https://github.com/ezdizzy/ravnex.git /tmp/ext_repos/ravnex
 
@@ -363,7 +372,6 @@ jobs:
           git clone --depth 1 https://github.com/xyzmean/splify.git /tmp/ext_repos/splify
           git clone --depth 1 https://github.com/xyzmean/easyunblock.git /tmp/ext_repos/easyunblock
           git clone --depth 1 https://github.com/atcaai/luci-app-client-manager.git /tmp/ext_repos/luci-app-client-manager
-          git clone --depth 1 https://github.com/mossdef-org/https-dns-proxy.git /tmp/ext_repos/https-dns-proxy
 
           # Run Python script to automatically merge unique packages & newer versions
           python3 - << 'EOF'
@@ -463,6 +471,12 @@ jobs:
               "/tmp/ext_repos/luci-app-disks-info",
               "/tmp/ext_repos/luci-app-bandix-plus",
               "/tmp/ext_repos/https-dns-proxy",
+              "/tmp/ext_repos/luci-app-https-dns-proxy",
+              "/tmp/ext_repos/luci-app-advanced-reboot",
+              "/tmp/ext_repos/adblock-fast",
+              "/tmp/ext_repos/luci-app-adblock-fast",
+              "/tmp/ext_repos/netclient",
+              "/tmp/ext_repos/mwan4",
               "/tmp/ext_repos/zapret",
               "/tmp/ext_repos/zapret2",
               "/tmp/ext_repos/zaprett",
